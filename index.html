@@ -1,0 +1,638 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Multi-Captcha Challenge</title>
+    <!-- Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        primary: '#3b82f6',
+                        secondary: '#1f2937', // Dark gray for card backgrounds
+                        tertiary: '#9ca3af', // Light gray for text
+                    },
+                }
+            }
+        }
+    </script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+            transition: background-color 0.3s ease;
+        }
+        /* Custom styles for CAPTCHA elements for better visual contrast */
+        .captcha-box {
+            min-height: 250px;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+        }
+        .rotated-image {
+            display: inline-block;
+            transition: transform 0.3s;
+            cursor: pointer;
+            user-select: none;
+            font-size: 3rem;
+        }
+        .sequence-button {
+            transition: background-color 0.2s, transform 0.1s;
+        }
+        .sequence-button:hover {
+            transform: translateY(-2px);
+        }
+        /* Style for the puzzle blocks */
+        .puzzle-block {
+            width: 33.33%;
+            height: 33.33%;
+            border: 1px solid #1f2937;
+            cursor: pointer;
+            transition: background-color 0.2s;
+            font-weight: 700;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 1.5rem;
+        }
+    </style>
+</head>
+<body class="bg-gray-900 text-gray-100 min-h-screen p-4 sm:p-8">
+
+    <div class="max-w-7xl mx-auto">
+        <h1 class="text-4xl sm:text-5xl font-extrabold text-white mb-6 text-center">
+            Multi-Challenge Gate
+        </h1>
+        <p class="text-tertiary text-lg mb-10 text-center">
+            Solve any one of the 11 CAPTCHA challenges to proceed to the next page.
+        </p>
+
+        <!-- Honeypot field (hidden from view) -->
+        <input type="text" id="honeypot" name="email-field" style="display:none;" value="">
+
+        <div id="captcha-grid" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
+
+            <!-- CAPTCHA boxes will be dynamically generated here -->
+
+        </div>
+
+        <!-- Submission / Next Page Action Area -->
+        <div class="mt-12 p-6 bg-secondary rounded-xl shadow-2xl text-center">
+            <button id="nextPageButton" onclick="simulateNextPage()" disabled class="px-8 py-4 text-xl font-bold rounded-lg shadow-lg bg-gray-600 text-gray-300 transition duration-300 cursor-not-allowed">
+                Solve a CAPTCHA to Proceed
+            </button>
+            <p id="successMessage" class="mt-4 text-green-400 font-semibold hidden">
+                Success! You have been validated. Simulating navigation to the next page...
+            </p>
+        </div>
+    </div>
+
+    <script>
+        // Global state to manage which CAPTCHA types are available and their properties
+        const captchaConfigs = [
+            { id: 'math', title: '1. Arithmetic CAPTCHA', type: 'math', instructions: 'Solve the simple math problem.', setup: setupMathCaptcha },
+            { id: 'text', title: '2. Text Recognition', type: 'text', instructions: 'Type the word exactly as shown.', setup: setupTextCaptcha },
+            { id: 'checkbox', title: '3. Checkbox Challenge', type: 'checkbox', instructions: 'Prove you are not a robot.', setup: setupCheckboxCaptcha },
+            { id: 'slider', title: '4. Slider Challenge', type: 'slider', instructions: 'Drag the slider to exactly 100.', setup: setupSliderCaptcha },
+            { id: 'image-click', title: '5. Image Click Logic', type: 'image-click', instructions: 'Click the **blue** square in the box below.', setup: setupImageClickCaptcha },
+            { id: 'sequence', title: '6. Sequence Reorder', type: 'sequence', instructions: 'Click buttons to arrange them in ascending order (1-2-3).', setup: setupSequenceCaptcha },
+            { id: 'visual-logic', title: '7. Visual Odd One Out', type: 'visual-logic', instructions: 'Select the emoji that is different.', setup: setupVisualLogicCaptcha },
+            { id: 'question', title: '8. Simple Question', type: 'question', instructions: 'Answer the simple trivia question.', setup: setupQuestionCaptcha },
+            { id: 'rotation', title: '9. Image Orientation', type: 'rotation', instructions: 'Click the arrow to rotate the image upright.', setup: setupRotationCaptcha },
+            { id: 'puzzle', title: '10. Puzzle Piece Swap', type: 'puzzle', instructions: 'Click two blocks to swap them until they form the sequence 1-2-3.', setup: setupPuzzleCaptcha },
+            { id: 'honeypot-sim', title: '11. Honeypot/Time Check', type: 'honeypot-sim', instructions: 'This is a test of background measures (Click the button).', setup: setupHoneypotSimCaptcha },
+        ];
+
+        let CAPTCHA_STATE = {};
+        let selectedPuzzleBlocks = [];
+        let isCaptchaSolved = false;
+        const honeypotField = document.getElementById('honeypot');
+
+        // --- Utility Functions ---
+
+        /**
+         * Generic function to check validity and update the UI.
+         * @param {string} captchaId - ID of the CAPTCHA block.
+         * @param {boolean} isValid - Whether the CAPTCHA was solved successfully.
+         * @param {string} message - Message to display.
+         */
+        function updateCaptchaStatus(captchaId, isValid, message) {
+            const statusElement = document.getElementById(`${captchaId}-status`);
+            const button = document.getElementById(`${captchaId}-submit`);
+            const box = document.getElementById(`box-${captchaId}`);
+
+            statusElement.textContent = message;
+            statusElement.classList.remove('text-red-400', 'text-green-400');
+
+            if (isValid) {
+                statusElement.classList.add('text-green-400');
+                if (button) {
+                    button.disabled = true;
+                    button.textContent = 'Solved!';
+                    button.classList.replace('bg-primary', 'bg-green-600');
+                    button.classList.replace('hover:bg-blue-700', 'hover:bg-green-700');
+                }
+                box.classList.add('border-green-500', 'shadow-green-500/50');
+                box.classList.remove('border-gray-700');
+                checkGlobalSuccess();
+            } else {
+                statusElement.classList.add('text-red-400');
+                if (button) {
+                    button.classList.add('animate-pulse');
+                    setTimeout(() => button.classList.remove('animate-pulse'), 500);
+                }
+            }
+        }
+
+        function checkGlobalSuccess() {
+            if (!isCaptchaSolved) {
+                isCaptchaSolved = true;
+                const button = document.getElementById('nextPageButton');
+                const message = document.getElementById('successMessage');
+
+                button.disabled = false;
+                button.textContent = 'PROCEED to Next Page (Simulated)';
+                button.classList.replace('bg-gray-600', 'bg-green-500');
+                button.classList.replace('text-gray-300', 'text-white');
+                button.classList.remove('cursor-not-allowed');
+                button.classList.add('hover:bg-green-600', 'ring-4', 'ring-green-500/50');
+                message.classList.remove('hidden');
+            }
+        }
+
+        // --- CAPTCHA Setup Functions ---
+
+        function setupMathCaptcha(id) {
+            const num1 = Math.floor(Math.random() * 10) + 1;
+            const num2 = Math.floor(Math.random() * 10) + 1;
+            const operator = ['+', '-'][Math.floor(Math.random() * 2)];
+            const question = `${num1} ${operator} ${num2}`;
+            const answer = operator === '+' ? num1 + num2 : num1 - num2;
+            CAPTCHA_STATE[id] = { answer: answer.toString() };
+
+            return `
+                <div class="flex items-center space-x-3 text-2xl font-bold">
+                    <span id="${id}-question">${question} = ?</span>
+                    <input type="number" id="${id}-input" placeholder="Answer" class="w-24 p-2 text-gray-900 rounded-lg bg-gray-200 focus:ring-primary focus:ring-2 border-none">
+                </div>
+            `;
+        }
+
+        function setupTextCaptcha(id) {
+            const word = 'Sunshine';
+            CAPTCHA_STATE[id] = { answer: word };
+
+            return `
+                <div class="text-2xl font-mono tracking-widest bg-gray-800 p-3 rounded-lg border border-gray-700 text-yellow-400 select-none mb-3">
+                    ${word.split('').map(char => `<span style="display:inline-block; transform: rotate(${Math.random() * 10 - 5}deg);">${char}</span>`).join('')}
+                </div>
+                <input type="text" id="${id}-input" placeholder="Enter the text above" class="w-full p-2 text-gray-900 rounded-lg bg-gray-200 focus:ring-primary focus:ring-2 border-none">
+            `;
+        }
+
+        function setupCheckboxCaptcha(id) {
+            CAPTCHA_STATE[id] = { answer: true };
+            return `
+                <div class="flex items-center space-x-3">
+                    <input type="checkbox" id="${id}-input" class="w-5 h-5 text-primary bg-gray-700 border-gray-600 rounded focus:ring-primary">
+                    <label for="${id}-input" class="text-lg select-none">I am not a robot</label>
+                </div>
+            `;
+        }
+
+        function setupSliderCaptcha(id) {
+            CAPTCHA_STATE[id] = { answer: 100 };
+            return `
+                <div class="flex flex-col items-center">
+                    <input type="range" id="${id}-input" min="0" max="100" value="0" class="w-full h-2 bg-gray-700 rounded-lg appearance-none cursor-pointer range-lg" oninput="document.getElementById('${id}-value').textContent = this.value">
+                    <span class="mt-2 text-xl font-bold" id="${id}-value">0</span>
+                </div>
+            `;
+        }
+
+        function setupImageClickCaptcha(id) {
+            CAPTCHA_STATE[id] = { targetIndex: 2, clickedIndex: -1 }; // Index 2 is the blue box
+
+            const colors = ['bg-red-500', 'bg-yellow-500', 'bg-blue-500', 'bg-green-500'];
+            const boxes = colors.map((color, index) =>
+                `<div onclick="handleImageClick('${id}', ${index})" class="w-1/2 h-1/2 p-4 cursor-pointer hover:opacity-80 transition duration-150 rounded-lg" style="background-color: ${color.split('-')[1]};" data-index="${index}" id="${id}-box-${index}"></div>`
+            ).join('');
+
+            return `
+                <div id="${id}-container" class="w-full h-32 flex flex-wrap border border-gray-600 rounded-lg overflow-hidden">
+                    ${boxes}
+                </div>
+                <p id="${id}-hint" class="text-sm text-tertiary">Current selection: None</p>
+            `;
+        }
+
+        function setupSequenceCaptcha(id) {
+            let sequence = [1, 2, 3];
+            // Shuffle the sequence (Fisher-Yates)
+            for (let i = sequence.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [sequence[i], sequence[j]] = [sequence[j], sequence[i]];
+            }
+            CAPTCHA_STATE[id] = { sequence: sequence, correct: [1, 2, 3] };
+
+            return `
+                <div id="${id}-sequence" class="flex space-x-2">
+                    ${sequence.map((n, index) =>
+                        `<button id="${id}-btn-${index}" onclick="handleSequenceClick('${id}', ${index})" class="sequence-button w-1/3 p-3 bg-gray-700 rounded-lg text-white text-xl font-bold">${n}</button>`
+                    ).join('')}
+                </div>
+            `;
+        }
+
+        function setupVisualLogicCaptcha(id) {
+            const oddEmoji = '👽'; // Alien
+            const commonEmoji = '🚀'; // Rocket
+            let emojis = [commonEmoji, commonEmoji, oddEmoji, commonEmoji];
+            // Shuffle
+            for (let i = emojis.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [emojis[i], emojis[j]] = [emojis[j], emojis[i]];
+            }
+
+            CAPTCHA_STATE[id] = { targetEmoji: oddEmoji, selectedEmoji: null };
+
+            return `
+                <div id="${id}-emojis" class="flex justify-around text-4xl mb-3 p-3 bg-gray-800 rounded-lg">
+                    ${emojis.map((emoji, index) =>
+                        `<span onclick="handleVisualLogicClick('${id}', '${emoji}')" class="cursor-pointer p-2 hover:bg-gray-700 rounded-lg transition duration-150" id="${id}-emoji-${index}" data-emoji="${emoji}">${emoji}</span>`
+                    ).join('')}
+                </div>
+                <p id="${id}-hint" class="text-sm text-tertiary">Selected: None</p>
+            `;
+        }
+
+        function setupQuestionCaptcha(id) {
+            const question = 'What is the largest planet in our solar system?';
+            const answer = 'JUPITER';
+            CAPTCHA_STATE[id] = { answer: answer };
+
+            return `
+                <p class="text-lg font-semibold mb-3">${question}</p>
+                <input type="text" id="${id}-input" placeholder="Enter your answer" class="w-full p-2 text-gray-900 rounded-lg bg-gray-200 focus:ring-primary focus:ring-2 border-none">
+            `;
+        }
+
+        function setupRotationCaptcha(id) {
+            const initialRotation = Math.floor(Math.random() * 4) * 90; // 0, 90, 180, 270
+            CAPTCHA_STATE[id] = { currentRotation: initialRotation };
+
+            return `
+                <div class="flex items-center justify-center space-x-4">
+                    <span onclick="handleRotationClick('${id}')" class="text-4xl text-primary hover:text-blue-400 cursor-pointer transition duration-150">
+                        &#x21bb; <!-- Clockwise arrow -->
+                    </span>
+                    <div id="${id}-target" class="rotated-image" style="transform: rotate(${initialRotation}deg);">
+                        &#x263a; <!-- Smiling Face (Must be upright) -->
+                    </div>
+                </div>
+            `;
+        }
+
+        function setupPuzzleCaptcha(id) {
+            let pieces = [1, 2, 3];
+            // Shuffle (only a 3x1 grid for simplicity)
+            for (let i = pieces.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [pieces[i], pieces[j]] = [pieces[j], pieces[i]];
+            }
+            CAPTCHA_STATE[id] = { pieces: pieces, correct: [1, 2, 3] };
+
+            return `
+                <div id="${id}-puzzle-grid" class="flex w-full h-16 bg-gray-800 rounded-lg overflow-hidden border border-gray-700">
+                    ${pieces.map((n, index) =>
+                        `<div id="${id}-piece-${index}" data-value="${n}" onclick="handlePuzzleClick('${id}', ${index})" class="puzzle-block text-2xl" style="background-color: hsl(${n * 120}, 70%, 50%); color: ${n === 1 ? 'black' : 'white'};">${n}</div>`
+                    ).join('')}
+                </div>
+            `;
+        }
+
+        function setupHoneypotSimCaptcha(id) {
+            CAPTCHA_STATE[id] = { startTime: Date.now() };
+
+            return `
+                <p class="text-sm text-tertiary mb-3">
+                    If this form is submitted too quickly (less than 2 seconds) or the hidden field is filled, it will fail.
+                    <span class="block mt-1 font-bold">Please wait a moment before clicking submit.</span>
+                </p>
+                <p class="text-sm text-yellow-500">Wait timer starts now...</p>
+            `;
+        }
+
+
+        // --- CAPTCHA Handler Functions ---
+
+        function handleImageClick(id, index) {
+            CAPTCHA_STATE[id].clickedIndex = index;
+            const hint = document.getElementById(`${id}-hint`);
+            
+            // Visually indicate selection
+            for(let i = 0; i < 4; i++) {
+                document.getElementById(`${id}-box-${i}`).classList.remove('ring-4', 'ring-offset-2', 'ring-primary', 'ring-offset-secondary');
+            }
+            document.getElementById(`${id}-box-${index}`).classList.add('ring-4', 'ring-offset-2', 'ring-primary', 'ring-offset-secondary');
+            
+            hint.textContent = `Current selection: Box ${index + 1}`;
+        }
+
+        function handleSequenceClick(id, index) {
+            const state = CAPTCHA_STATE[id];
+            const currentSequence = state.sequence;
+            
+            // Simple swap logic: Swap the clicked button with the one to its left if it's smaller, or right if it's larger.
+            // Let's make it simpler: Clicking any button swaps it with the first one (index 0).
+            [currentSequence[0], currentSequence[index]] = [currentSequence[index], currentSequence[0]];
+            
+            const container = document.getElementById(`${id}-sequence`);
+            container.innerHTML = currentSequence.map((n, i) =>
+                `<button id="${id}-btn-${i}" onclick="handleSequenceClick('${id}', ${i})" class="sequence-button w-1/3 p-3 bg-gray-700 rounded-lg text-white text-xl font-bold">${n}</button>`
+            ).join('');
+
+            // Check if solved immediately (optional, but good UX)
+            if (currentSequence.join('') === state.correct.join('')) {
+                updateCaptchaStatus(id, true, 'Sequence correct!');
+            } else {
+                updateCaptchaStatus(id, false, 'Try again. Keep swapping.');
+            }
+        }
+
+        function handleVisualLogicClick(id, emoji) {
+            CAPTCHA_STATE[id].selectedEmoji = emoji;
+            const hint = document.getElementById(`${id}-hint`);
+            hint.textContent = `Selected: ${emoji}`;
+
+            // Visually indicate selection
+            const emojiElements = document.getElementById(`${id}-emojis`).querySelectorAll('span');
+            emojiElements.forEach(el => {
+                el.classList.remove('bg-primary');
+                if (el.dataset.emoji === emoji) {
+                    el.classList.add('bg-primary');
+                }
+            });
+        }
+        
+        function handleRotationClick(id) {
+            let state = CAPTCHA_STATE[id];
+            state.currentRotation = (state.currentRotation + 90) % 360;
+            const target = document.getElementById(`${id}-target`);
+            target.style.transform = `rotate(${state.currentRotation}deg)`;
+            
+            if (state.currentRotation === 0) {
+                 updateCaptchaStatus(id, true, 'Image is upright!');
+            } else {
+                 updateCaptchaStatus(id, false, 'Keep rotating...');
+            }
+        }
+        
+        function handlePuzzleClick(id, index) {
+            const state = CAPTCHA_STATE[id];
+            
+            const piece = document.getElementById(`${id}-piece-${index}`);
+            
+            // Highlight the piece
+            piece.classList.toggle('ring-4');
+            piece.classList.toggle('ring-yellow-400');
+            
+            selectedPuzzleBlocks.push(index);
+
+            if (selectedPuzzleBlocks.length === 2) {
+                const [idx1, idx2] = selectedPuzzleBlocks;
+
+                // Swap the values in the state array
+                [state.pieces[idx1], state.pieces[idx2]] = [state.pieces[idx2], state.pieces[idx1]];
+                
+                // Redraw the puzzle grid
+                const grid = document.getElementById(`${id}-puzzle-grid`);
+                grid.innerHTML = state.pieces.map((n, i) =>
+                    `<div id="${id}-piece-${i}" data-value="${n}" onclick="handlePuzzleClick('${id}', ${i})" class="puzzle-block text-2xl" style="background-color: hsl(${n * 120}, 70%, 50%); color: ${n === 1 ? 'black' : 'white'};">${n}</div>`
+                ).join('');
+
+                // Check for solution
+                if (state.pieces.join('') === state.correct.join('')) {
+                    updateCaptchaStatus(id, true, 'Puzzle Solved!');
+                } else {
+                    updateCaptchaStatus(id, false, 'Try again! Swap two blocks.');
+                }
+
+                // Reset selection
+                selectedPuzzleBlocks = [];
+            }
+            
+            // Ensure visual reset after 2 blocks are selected
+            if (selectedPuzzleBlocks.length === 0) {
+                 setTimeout(() => {
+                    const allPieces = document.querySelectorAll(`#${id}-puzzle-grid > div`);
+                    allPieces.forEach(p => p.classList.remove('ring-4', 'ring-yellow-400'));
+                 }, 100); // Small delay for visual feedback
+            }
+        }
+
+
+        // --- CAPTCHA Validation Functions ---
+
+        function validateMathCaptcha(id) {
+            const input = document.getElementById(`${id}-input`).value.trim();
+            const correct = CAPTCHA_STATE[id].answer;
+            return input === correct;
+        }
+
+        function validateTextCaptcha(id) {
+            const input = document.getElementById(`${id}-input`).value;
+            const correct = CAPTCHA_STATE[id].answer;
+            return input === correct;
+        }
+
+        function validateCheckboxCaptcha(id) {
+            const input = document.getElementById(`${id}-input`).checked;
+            return input === true;
+        }
+
+        function validateSliderCaptcha(id) {
+            const input = parseInt(document.getElementById(`${id}-input`).value);
+            const correct = CAPTCHA_STATE[id].answer;
+            return input === correct;
+        }
+
+        function validateImageClickCaptcha(id) {
+            const state = CAPTCHA_STATE[id];
+            return state.clickedIndex === state.targetIndex;
+        }
+
+        function validateSequenceCaptcha(id) {
+            const state = CAPTCHA_STATE[id];
+            return state.sequence.join('') === state.correct.join('');
+        }
+
+        function validateVisualLogicCaptcha(id) {
+            const state = CAPTCHA_STATE[id];
+            const selected = state.selectedEmoji;
+            const correct = state.targetEmoji;
+            return selected === correct;
+        }
+
+        function validateQuestionCaptcha(id) {
+            const input = document.getElementById(`${id}-input`).value.trim().toUpperCase();
+            const correct = CAPTCHA_STATE[id].answer;
+            return input === correct;
+        }
+
+        function validateRotationCaptcha(id) {
+            const state = CAPTCHA_STATE[id];
+            return state.currentRotation === 0;
+        }
+        
+        function validatePuzzleCaptcha(id) {
+            const state = CAPTCHA_STATE[id];
+            return state.pieces.join('') === state.correct.join('');
+        }
+
+        function validateHoneypotSimCaptcha(id) {
+            const state = CAPTCHA_STATE[id];
+            const duration = Date.now() - state.startTime;
+            
+            const honeypotFilled = honeypotField.value.length > 0;
+            const tooFast = duration < 2000; // Less than 2 seconds
+
+            if (honeypotFilled) {
+                return { isValid: false, message: 'Honeypot field was filled (Bot detected).' };
+            }
+            if (tooFast) {
+                return { isValid: false, message: `Too fast! (${(duration/1000).toFixed(2)}s). Wait at least 2 seconds.` };
+            }
+            return { isValid: true, message: 'Validation successful (Human speed confirmed).' };
+        }
+
+
+        // --- Main Validation Dispatcher ---
+
+        function validateCaptcha(id) {
+            let isValid = false;
+            let message = '';
+            let validationResult;
+
+            switch (id) {
+                case 'math':
+                    isValid = validateMathCaptcha(id);
+                    message = isValid ? 'Correct!' : 'Incorrect math.';
+                    break;
+                case 'text':
+                    isValid = validateTextCaptcha(id);
+                    message = isValid ? 'Correct!' : 'Text mismatch. Check case.';
+                    break;
+                case 'checkbox':
+                    isValid = validateCheckboxCaptcha(id);
+                    message = isValid ? 'Checked!' : 'Please check the box.';
+                    break;
+                case 'slider':
+                    isValid = validateSliderCaptcha(id);
+                    message = isValid ? 'Perfect 100!' : 'Must be exactly 100.';
+                    break;
+                case 'image-click':
+                    isValid = validateImageClickCaptcha(id);
+                    message = isValid ? 'Blue square clicked!' : 'Wrong color clicked.';
+                    break;
+                case 'sequence':
+                    isValid = validateSequenceCaptcha(id);
+                    message = isValid ? 'Order is correct!' : 'Sequence is not 1-2-3.';
+                    break;
+                case 'visual-logic':
+                    isValid = validateVisualLogicCaptcha(id);
+                    message = isValid ? 'Odd one out found!' : 'Incorrect emoji selected.';
+                    break;
+                case 'question':
+                    isValid = validateQuestionCaptcha(id);
+                    message = isValid ? 'Correct!' : 'Incorrect answer.';
+                    break;
+                case 'rotation':
+                    isValid = validateRotationCaptcha(id);
+                    message = isValid ? 'Upright position reached!' : 'Not upright yet.';
+                    break;
+                case 'puzzle':
+                    isValid = validatePuzzleCaptcha(id);
+                    message = isValid ? 'Puzzle Solved!' : 'Pieces are not in order.';
+                    break;
+                case 'honeypot-sim':
+                    validationResult = validateHoneypotSimCaptcha(id);
+                    isValid = validationResult.isValid;
+                    message = validationResult.message;
+                    break;
+                default:
+                    message = 'Unknown CAPTCHA type.';
+            }
+
+            // For CAPTCHAs that update status on interaction (like rotation, sequence, puzzle),
+            // this manual check is only for the final submit button.
+            if (id === 'rotation' && !isValid) return;
+            if (id === 'sequence' && !isValid) return;
+            if (id === 'puzzle' && !isValid) return;
+
+
+            updateCaptchaStatus(id, isValid, message);
+        }
+
+        // --- Core Initialization ---
+
+        function generateCaptchaBoxes() {
+            const grid = document.getElementById('captcha-grid');
+            grid.innerHTML = captchaConfigs.map(config => {
+                const content = config.setup(config.id);
+                const isPassive = ['rotation', 'sequence', 'puzzle'].includes(config.type); // These validate on interaction
+                const buttonHtml = `<button id="${config.id}-submit" onclick="validateCaptcha('${config.id}')" class="w-full mt-4 py-2 rounded-lg bg-primary text-white font-semibold transition duration-300 hover:bg-blue-700">
+                                        Submit Validation
+                                    </button>`;
+
+                return `
+                    <div id="box-${config.id}" class="captcha-box p-6 bg-secondary rounded-xl shadow-lg border-2 border-gray-700 hover:shadow-primary/50 transition duration-300">
+                        <div>
+                            <h3 class="text-xl font-bold mb-2 text-white">${config.title}</h3>
+                            <p class="text-tertiary text-sm mb-4">${config.instructions}</p>
+                            
+                            <!-- CAPTCHA Content Area -->
+                            <div class="p-3 bg-gray-800 rounded-lg min-h-[6rem] flex flex-col justify-center items-center">
+                                ${content}
+                            </div>
+                        </div>
+                        
+                        <div class="mt-4">
+                            ${isPassive && config.id !== 'honeypot-sim' ? `<p class="text-sm text-yellow-400">Interaction validates automatically.</p>` : buttonHtml}
+                            <p id="${config.id}-status" class="mt-2 text-center text-sm font-medium"></p>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        // --- Next Page Simulation ---
+
+        function simulateNextPage() {
+            if (isCaptchaSolved) {
+                // In a real application, you would replace the window location here:
+                // window.location.href = "/next-page.html";
+                
+                document.getElementById('successMessage').textContent = 'Redirecting you now... (This is a simulated page transition)';
+                const button = document.getElementById('nextPageButton');
+                button.textContent = 'Redirecting...';
+                button.disabled = true;
+
+                // Simple simulated loading
+                setTimeout(() => {
+                    alert('Simulated Next Page: Welcome! You passed the CAPTCHA challenges.');
+                    button.textContent = 'PROCEED to Next Page (Simulated)';
+                    button.disabled = false;
+                }, 1500);
+            }
+        }
+
+        // Initialize all CAPTCHAs on page load
+        window.onload = generateCaptchaBoxes;
+
+    </script>
+</body>
+</html>
